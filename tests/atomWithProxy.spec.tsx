@@ -3,8 +3,8 @@ import { StrictMode, Suspense } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { useAtom } from 'jotai/react';
-import { atom } from 'jotai/vanilla';
-import { proxy, snapshot } from 'valtio/vanilla';
+import { atom, createStore } from 'jotai/vanilla';
+import { batch, proxy, snapshot } from 'valtio/vanilla';
 import { atomWithProxy } from 'jotai-valtio';
 
 afterEach(cleanup);
@@ -134,7 +134,9 @@ test('state with a promise', async () => {
   resolve();
   await screen.findByText('status: done');
 
-  await userEvent.click(screen.getByText('button'));
+  await act(async () => {
+    await userEvent.click(screen.getByText('button'));
+  });
   await screen.findByText('loading');
   resolve();
   await screen.findByText('status: modified');
@@ -145,7 +147,7 @@ test('synchronous atomWithProxy and regular atom ', async () => {
     elements: {},
   });
 
-  const stateAtom = atomWithProxy(proxyState, { sync: true });
+  const stateAtom = atomWithProxy(proxyState);
   const selectedElementIdAtom = atom('');
 
   const createElementAtom = atom(null, (_, set) => {
@@ -213,4 +215,54 @@ test('array.length state', async () => {
 
   await screen.findByText('array0: 1');
   expect(proxyState.array.length).toBe(1);
+});
+
+test('moving objects of the previous state', () => {
+  const store = createStore();
+  const proxyState = proxy({ items: [{ id: 1 }, { id: 2 }] });
+  const stateAtom = atomWithProxy(proxyState);
+  store.sub(stateAtom, () => {});
+
+  store.set(stateAtom, (prev) => ({ items: [...prev.items].reverse() }));
+  expect(store.get(stateAtom)).toEqual({ items: [{ id: 2 }, { id: 1 }] });
+
+  proxyState.items[0]!.id = 3;
+  expect(store.get(stateAtom)).toEqual({ items: [{ id: 3 }, { id: 1 }] });
+});
+
+test('update functions get the current state', () => {
+  const store = createStore();
+  const proxyState = proxy({ count: 0, other: 0 });
+  const stateAtom = atomWithProxy(proxyState);
+  const increment = () =>
+    store.set(stateAtom, (prev) => ({ ...prev, count: prev.count + 1 }));
+
+  // not mounted
+  proxyState.other = 1;
+  increment();
+  expect(proxyState).toEqual({ count: 1, other: 1 });
+
+  store.sub(stateAtom, () => {});
+  batch(() => {
+    increment();
+    increment();
+  });
+  expect(proxyState).toEqual({ count: 3, other: 1 });
+  expect(store.get(stateAtom)).toEqual({ count: 3, other: 1 });
+});
+
+test('reading the atom after writing it', () => {
+  const store = createStore();
+  const proxyState = proxy({ count: 0 });
+  const stateAtom = atomWithProxy(proxyState);
+
+  // not mounted
+  store.set(stateAtom, { count: 1 });
+  expect(store.get(stateAtom)).toEqual({ count: 1 });
+
+  store.sub(stateAtom, () => {});
+  batch(() => {
+    store.set(stateAtom, { count: 2 });
+    expect(store.get(stateAtom)).toEqual({ count: 2 });
+  });
 });
