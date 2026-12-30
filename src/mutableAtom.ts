@@ -65,8 +65,8 @@ export function mutableAtom<Value>(
   }
 
   // A new proxy after each change, so that components re-render.
-  function wrapProxyState(state: State<Value>) {
-    return new Proxy(state.proxyState, {
+  const wrapProxyState = (state: State<Value>) =>
+    new Proxy(state.proxyState, {
       // The traps hold `state`, which keeps it subscribed.
       get(_target, property) {
         return state.proxyState[property as keyof ProxyState<Value>];
@@ -79,10 +79,9 @@ export function mutableAtom<Value>(
         return false;
       },
     });
-  }
 
   const proxyEffectAtom = atom((get) => {
-    get(refreshAtom); // subscribe to value updates
+    get(refreshAtom);
     return wrapProxyState(get(stateAtom));
   });
   return proxyEffectAtom;

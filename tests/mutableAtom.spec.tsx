@@ -203,7 +203,6 @@ test('should update all subscribers when the proxy value changes', async () => {
   const { result: result1 } = renderHook(useTest1);
   const { result: result2 } = renderHook(useTest2);
 
-  // both components should render for the initial value
   expect(runCount1).toBe(1);
   expect(runCount2).toBe(1);
 
@@ -492,6 +491,25 @@ test('should release the proxy state with the store or the atom', async () => {
   expect(liveRef.deref()).toBeDefined();
   expect(liveStore.get(mutableCountAtom).value).toBe(1);
   expect(liveStore.get(liveAtom).value).toBe(0);
+});
+
+test('should release a store whose first read fails', async () => {
+  const mutableCountAtom = mutableAtom(0, {
+    proxyFn: () => {
+      throw new Error('failed');
+    },
+  });
+  const createFailedStore = () => {
+    const store = createStore();
+    expect(() => store.get(mutableCountAtom)).toThrow('failed');
+    return new WeakRef(store);
+  };
+  const storeRef = createFailedStore();
+  await waitFor(() => {
+    gc();
+    assert(!storeRef.deref());
+  });
+  expect(() => createStore().get(mutableCountAtom)).toThrow('failed');
 });
 
 // TODO: fix this infinite loop
