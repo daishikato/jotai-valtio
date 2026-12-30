@@ -18,6 +18,7 @@ import {
   useAtomValue,
   useSetAtom,
 } from 'jotai';
+import { createScope } from 'jotai-scope';
 import { mutableAtom } from 'jotai-valtio';
 import type { ProxyState } from 'jotai-valtio';
 import { batch, proxy } from 'valtio/vanilla';
@@ -424,6 +425,24 @@ test('should not notify subscribers when it is first read in a write function', 
   store.sub(sumAtom, () => sums.push(store.get(sumAtom)));
   store.set(writeAtom);
   expect(sums).toEqual([2]);
+});
+
+test('should update in nested scopes of jotai-scope', () => {
+  const mutableCountAtom = mutableAtom(0);
+  const doubledAtom = atom((get) => get(mutableCountAtom).value * 2);
+  const store = createStore();
+  const scope = createScope({ atoms: [mutableCountAtom], parentStore: store });
+  const nestedScope = createScope({
+    atoms: [mutableCountAtom],
+    parentStore: scope,
+  });
+  const stores = [store, scope, nestedScope];
+  const getAll = () => stores.map((s) => s.get(doubledAtom));
+  expect(getAll()).toEqual([0, 0, 0]);
+  nestedScope.get(mutableCountAtom).value = 3;
+  expect(getAll()).toEqual([0, 0, 6]);
+  scope.get(mutableCountAtom).value = 2;
+  expect(getAll()).toEqual([0, 4, 6]);
 });
 
 test('should notify subscribers while only the proxy is held', async () => {

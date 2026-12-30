@@ -53,6 +53,9 @@ importers:
       jotai:
         specifier: ^3.1.1
         version: 3.1.1(@types/react@19.0.8)(react@19.0.0)
+      jotai-scope:
+        specifier: ^0.12.3
+        version: 0.12.3(jotai@3.1.1(@types/react@19.0.8)(react@19.0.0))(react@19.0.0)
       jotai-valtio:
         specifier: 'link:'
         version: 'link:'
@@ -1342,6 +1345,13 @@ packages:
   iterator.prototype@1.1.5:
     resolution: {integrity: sha512-H0dkQoCa3b2VEeKQBOxFph+JAbcrQdE7KC0UkqwpLmv2EC4P41QXP+rqo9wYodACiG5/WM5s9oDApTU8utwj9g==}
     engines: {node: '>= 0.4'}
+
+  jotai-scope@0.12.3:
+    resolution: {integrity: sha512-wUqSF6HgeEGd+AqalPJnZs27SQLgNjCJjFhNaMDEhAo06r6YlkIlmzsNczR/QFoY41kJJCzf1qK0o2zbznDSWw==}
+    engines: {node: '>=14.0.0'}
+    peerDependencies:
+      jotai: '>=2.20.0 || >=3.0.0-alpha.0'
+      react: '>=16.0.0'
 
   jotai@3.1.1:
     resolution: {integrity: sha512-OZATUSwNk0hUXpfLyJ8MfWB+nV0a6KeYMTbPKgycteYXB7RzS4wChhJdYM1ZSAxc3s65gK1EIi5gZMhUZdHMWw==}
@@ -3421,6 +3431,11 @@ snapshots:
       get-proto: 1.0.1
       has-symbols: 1.1.0
       set-function-name: 2.0.2
+
+  jotai-scope@0.12.3(jotai@3.1.1(@types/react@19.0.8)(react@19.0.0))(react@19.0.0):
+    dependencies:
+      jotai: 3.1.1(@types/react@19.0.8)(react@19.0.0)
+      react: 19.0.0
 
   jotai@3.1.1(@types/react@19.0.8)(react@19.0.0):
     optionalDependencies:

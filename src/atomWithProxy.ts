@@ -1,9 +1,23 @@
 import { atom } from 'jotai/vanilla';
-import type { SetStateAction } from 'jotai/vanilla';
+import type { SetStateAction, WritableAtom } from 'jotai/vanilla';
 import { snapshot, subscribe } from 'valtio/vanilla';
 import { applyChanges } from 'valtio/vanilla/utils';
 
-export function atomWithProxy<Value extends object>(proxyObject: Value) {
+/**
+ * Creates an atom that is synced with a Valtio proxy in both directions.
+ *
+ * Its value is a snapshot of the proxy, updated after each change while the
+ * atom is mounted. Setting it writes only what differs into the proxy, as
+ * Valtio's `applyChanges` does.
+ *
+ * @example
+ * const state = proxy({ count: 0 });
+ * const stateAtom = atomWithProxy(state);
+ * store.set(stateAtom, (prev) => ({ ...prev, count: prev.count + 1 }));
+ */
+export function atomWithProxy<Value extends object>(
+  proxyObject: Value,
+): WritableAtom<Value, [SetStateAction<Value>], void> {
   const baseAtom = atom(snapshot(proxyObject));
   if (process.env.NODE_ENV !== 'production') {
     baseAtom.debugPrivate = true;

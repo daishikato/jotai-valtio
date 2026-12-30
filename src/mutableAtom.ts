@@ -1,4 +1,5 @@
 import { atom } from 'jotai/vanilla';
+import type { Atom } from 'jotai/vanilla';
 import { proxy, subscribe } from 'valtio/vanilla';
 import { deepClone } from 'valtio/vanilla/utils';
 
@@ -10,10 +11,29 @@ type Options<T> = {
   proxyFn?: ProxyFn<T>;
 };
 
+/**
+ * Creates an atom that holds a value in a Valtio proxy. Change it through the
+ * `value` property of what the atom gives.
+ *
+ * Each Jotai store has its own proxy, with a copy of `initialValue`. The atoms
+ * that depend on it update after each change, also while they aren't mounted.
+ * A change in a `batch`, or in a callback that a change of a proxy triggers,
+ * updates them only after the `batch` or the running callbacks.
+ *
+ * The value is released with the atom or the store. A value that refers to the
+ * atom, such as in a function, keeps the atom in memory, so create such an atom
+ * only once.
+ *
+ * `options.proxyFn` creates the proxy, instead of Valtio's `proxy`.
+ *
+ * @example
+ * const countAtom = mutableAtom(0);
+ * ++store.get(countAtom).value;
+ */
 export function mutableAtom<Value>(
   initialValue: Value,
   options?: Options<Value>,
-) {
+): Atom<ProxyState<Value>> {
   const proxyFn: ProxyFn<Value> = options?.proxyFn ?? proxy;
 
   const refreshAtom = atom(0);
@@ -24,12 +44,12 @@ export function mutableAtom<Value>(
   const stateAtom = atom(
     () => {
       const triggerRefresh = nextTriggerRefresh!;
-      nextTriggerRefresh = undefined;
       const state: State<Value> = {
         proxyState: proxyFn({ value: deepClone(initialValue) as Value }),
         triggerRefresh,
       };
       subscribeWeakly(state);
+      nextTriggerRefresh = undefined;
       return state;
     },
     (_get, set) => set(refreshAtom, (c) => c + 1),
@@ -44,12 +64,10 @@ export function mutableAtom<Value>(
     stateAtom.debugPrivate = true;
   }
 
-  /**
-   * wrap the proxy state in a proxy to ensure rerender on value change
-   */
+  // A new proxy after each change, so that components re-render.
   function wrapProxyState(state: State<Value>) {
     return new Proxy(state.proxyState, {
-      // They use `state`, so that it stays subscribed while the proxy is held.
+      // The traps hold `state`, which keeps it subscribed.
       get(_target, property) {
         return state.proxyState[property as keyof ProxyState<Value>];
       },
@@ -63,17 +81,15 @@ export function mutableAtom<Value>(
     });
   }
 
-  /**
-   * create an atom that returns the proxy state
-   */
-  const proxyEffectAtom = atom<ProxyState<Value>>((get) => {
+  const proxyEffectAtom = atom((get) => {
     get(refreshAtom); // subscribe to value updates
     return wrapProxyState(get(stateAtom));
   });
   return proxyEffectAtom;
 }
 
-// Older versions of Hermes have WeakRef but no FinalizationRegistry.
+// Older versions of Hermes have WeakRef but no FinalizationRegistry. There, the
+// proxy stays in memory.
 const registry =
   typeof FinalizationRegistry === 'undefined'
     ? undefined
