@@ -1,5 +1,6 @@
 import { atom } from 'jotai/vanilla';
-import { proxy, snapshot, subscribe } from 'valtio/vanilla';
+import type { Atom } from 'jotai/vanilla';
+import { proxy, subscribe } from 'valtio/vanilla';
 import { deepClone } from 'valtio/vanilla/utils';
 
 type Wrapped<T> = { value: T };
@@ -10,113 +11,102 @@ type Options<T> = {
   proxyFn?: ProxyFn<T>;
 };
 
+/**
+ * Creates an atom that holds a value in a Valtio proxy. Change it through the
+ * `value` property of what the atom gives.
+ *
+ * Each Jotai store has its own proxy, with a copy of `initialValue`. The atoms
+ * that depend on it update after each change, also while they aren't mounted.
+ * A change in a `batch`, or in a callback that a change of a proxy triggers,
+ * updates them only after the `batch` or the running callbacks.
+ *
+ * The value is released with the atom or the store. A value that refers to the
+ * atom, such as in a function, keeps the atom in memory, so create such an atom
+ * only once.
+ *
+ * `options.proxyFn` creates the proxy, instead of Valtio's `proxy`.
+ *
+ * @example
+ * const countAtom = mutableAtom(0);
+ * ++store.get(countAtom).value;
+ */
 export function mutableAtom<Value>(
   initialValue: Value,
-  options: Options<Value> = defaultOptions,
-) {
-  const valueAtom = atom({ value: initialValue });
+  options?: Options<Value>,
+): Atom<ProxyState<Value>> {
+  const proxyFn: ProxyFn<Value> = options?.proxyFn ?? proxy;
 
-  if (process.env.NODE_ENV !== 'production') {
-    valueAtom.debugPrivate = true;
-  }
+  const refreshAtom = atom(0);
 
-  const { proxyFn } = { ...defaultOptions, ...options };
+  // Set by INTERNAL_onInit, which runs right before the first read in a store.
+  let nextTriggerRefresh: (() => void) | undefined;
 
-  const storeAtom = atom<
-    Store<Value>,
-    [ActionWithPayload<'setValue', Value> | Action<'getValue'>],
-    void | Value
-  >(
-    (_get, { setSelf }) => {
-      const store: Store<Value> = {
-        proxyState: createProxyState(() => store),
-        getValue: () => setSelf({ type: 'getValue' }) as Value,
-        setValue: (value: Value) =>
-          setSelf({ type: 'setValue', payload: value }) as void,
+  const stateAtom = atom(
+    () => {
+      const triggerRefresh = nextTriggerRefresh!;
+      nextTriggerRefresh = undefined;
+      const state: State<Value> = {
+        proxyState: proxyFn({ value: deepClone(initialValue) as Value }),
+        triggerRefresh,
       };
-      return store;
+      subscribeWeakly(state);
+      return state;
     },
-    (get, set, action) => {
-      if (action.type === 'setValue') {
-        set(valueAtom, { value: action.payload });
-      } else if (action.type === 'getValue') {
-        return get(valueAtom).value;
-      }
-    },
+    (_get, set) => set(refreshAtom, (c) => c + 1),
   );
+  // `this` can be a copy of stateAtom, such as in a scope of jotai-scope.
+  stateAtom.INTERNAL_onInit = function (this: typeof stateAtom, store) {
+    nextTriggerRefresh = () => store.set(this);
+  };
 
   if (process.env.NODE_ENV !== 'production') {
-    storeAtom.debugPrivate = true;
+    refreshAtom.debugPrivate = true;
+    stateAtom.debugPrivate = true;
   }
 
-  /**
-   * sync the proxy state with the atom
-   */
-  function onChange(getStore: () => Store<Value>) {
-    return () => {
-      const { proxyState, getValue, setValue } = getStore();
-      const { value } = snapshot(proxyState);
-      if (!Object.is(value, getValue())) {
-        setValue(value as Awaited<Value>);
-      }
-    };
-  }
-
-  /**
-   * create the proxy state and subscribe to it
-   */
-  function createProxyState(getStore: () => Store<Value>) {
-    const proxyState = proxyFn({ value: deepClone(initialValue) });
-    // We never unsubscribe, but it's garbage collectable.
-    subscribe(proxyState, onChange(getStore), true);
-    return proxyState;
-  }
-
-  /**
-   * wrap the proxy state in a proxy to ensure rerender on value change
-   */
-  function wrapProxyState(proxyState: ProxyState<Value>) {
-    return new Proxy(proxyState, {
-      get(target, property) {
-        return target[property as keyof ProxyState<Value>];
+  // A new proxy after each change, so that components re-render.
+  const wrapProxyState = (state: State<Value>) =>
+    new Proxy(state.proxyState, {
+      // The traps hold `state`, which keeps it subscribed.
+      get(_target, property) {
+        return state.proxyState[property as keyof ProxyState<Value>];
       },
-      set(target, property, value) {
+      set(_target, property, value) {
         if (property === 'value') {
-          target[property] = value;
+          state.proxyState[property] = value;
           return true;
         }
         return false;
       },
     });
-  }
 
-  /**
-   * create an atom that returns the proxy state
-   */
-  const proxyEffectAtom = atom<ProxyState<Value>>((get) => {
-    get(valueAtom); // subscribe to value updates
-    const store = get(storeAtom);
-    return wrapProxyState(store.proxyState);
+  const proxyEffectAtom = atom((get) => {
+    get(refreshAtom);
+    return wrapProxyState(get(stateAtom));
   });
   return proxyEffectAtom;
 }
 
-const defaultOptions = {
-  proxyFn: proxy,
+// Older versions of Hermes have WeakRef but no FinalizationRegistry. There, the
+// proxy stays in memory.
+const registry =
+  typeof FinalizationRegistry === 'undefined'
+    ? undefined
+    : new FinalizationRegistry<() => void>((unsubscribe) => unsubscribe());
+
+// Valtio keeps a subscribed proxy and its callback in memory, so the callback
+// holds the state weakly, and collecting the state ends the subscription.
+const subscribeWeakly = <Value>(state: State<Value>) => {
+  const stateRef = new WeakRef(state);
+  const unsubscribe = subscribe(state.proxyState, () =>
+    stateRef.deref()?.triggerRefresh(),
+  );
+  registry?.register(state, unsubscribe);
 };
 
-type Store<Value> = {
+type State<Value> = {
   proxyState: ProxyState<Value>;
-  getValue: () => Value;
-  setValue: (value: Value) => void;
+  triggerRefresh: () => void;
 };
 
 export type ProxyState<Value> = { value: Value };
-
-type Action<Type extends string> = {
-  type: Type;
-};
-
-type ActionWithPayload<Type extends string, Payload> = Action<Type> & {
-  payload: Payload;
-};

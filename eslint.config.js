@@ -16,7 +16,12 @@ export default tseslint.config(
   reactHooks.configs.recommended,
   {
     settings: {
-      'import/resolver': { typescript: true },
+      'import/resolver': {
+        typescript: {
+          // Jotai and Valtio have their types under this condition.
+          conditionNames: ['types@>=5.5', 'types', 'import', 'default'],
+        },
+      },
       react: { version: 'detect' },
     },
     rules: {

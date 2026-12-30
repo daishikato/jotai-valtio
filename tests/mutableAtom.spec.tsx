@@ -1,5 +1,7 @@
 /* eslint-disable react-hooks/react-compiler */
 
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, test } from 'vitest';
 import {
   act,
@@ -10,13 +12,19 @@ import {
 } from '@testing-library/react';
 import {
   atom,
+  createStore,
   getDefaultStore,
   useAtom,
   useAtomValue,
   useSetAtom,
 } from 'jotai';
+import { createScope } from 'jotai-scope';
 import { mutableAtom } from 'jotai-valtio';
 import type { ProxyState } from 'jotai-valtio';
+import { batch, proxy } from 'valtio/vanilla';
+
+setFlagsFromString('--expose-gc');
+const gc = runInNewContext('gc') as () => void;
 
 afterEach(cleanup);
 
@@ -53,12 +61,11 @@ test('should rerender only when the proxy value changes', async () => {
 
   const { result } = renderHook(useTest);
 
-  // An extra re-render without a commit is an expected behavior
-  expect(runCount).toBe(2);
+  expect(runCount).toBe(1);
 
   await act(async () => result.current.countProxy.value++);
 
-  expect(runCount).toBe(3);
+  expect(runCount).toBe(2);
 });
 
 test('should handle updates correctly regardless of mount and unmount events', async () => {
@@ -127,16 +134,15 @@ test('should cause components to re-render when the proxy value changes', async 
 
   const { result, rerender } = renderHook(useTest);
 
-  // the runCount should be 2, an extra re-render without a commit is an expected behavior
-  expect(runCount).toBe(2);
+  expect(runCount).toBe(1);
   expect(result.current.value).toBe(0);
 
   await act(async () => result.current.value++);
-  expect(runCount).toBe(3);
+  expect(runCount).toBe(2);
   expect(result.current.value).toBe(1);
 
   rerender();
-  expect(runCount).toBe(4);
+  expect(runCount).toBe(3);
   expect(result.current.value).toBe(1);
 });
 
@@ -156,13 +162,13 @@ test('should proxy nested objects and arrays in the atom state correctly', async
 
   const { result } = renderHook(useTest);
 
-  expect(runCount).toBe(2);
+  expect(runCount).toBe(1);
 
   await act(async () => {
     result.current.nestedObjectProxy.value.array.push(3);
     expect(result.current.nestedObjectProxy.value.array).toEqual([1, 2, 3]);
   });
-  expect(runCount).toBe(3);
+  expect(runCount).toBe(2);
 
   expect(result.current.nestedObjectProxy.value.array).toEqual([1, 2, 3]);
 
@@ -170,7 +176,7 @@ test('should proxy nested objects and arrays in the atom state correctly', async
     result.current.nestedObjectProxy.value.object.key = 'newValue';
     expect(result.current.nestedObjectProxy.value.object.key).toBe('newValue');
   });
-  expect(runCount).toBe(4);
+  expect(runCount).toBe(3);
   expect(result.current.nestedObjectProxy.value.array).toEqual([1, 2, 3]);
   expect(result.current.nestedObjectProxy.value.object.key).toBe('newValue');
 });
@@ -197,21 +203,20 @@ test('should update all subscribers when the proxy value changes', async () => {
   const { result: result1 } = renderHook(useTest1);
   const { result: result2 } = renderHook(useTest2);
 
-  // both components should render for the initial value, an extra re-render without a commit is an expected behavior
-  expect(runCount1).toBe(2);
-  expect(runCount2).toBe(2);
+  expect(runCount1).toBe(1);
+  expect(runCount2).toBe(1);
 
   await act(async () => result1.current.countProxy.value++);
 
   // both components should rerender when the countProxy value changes
-  expect(runCount1).toBe(3);
-  expect(runCount2).toBe(3);
+  expect(runCount1).toBe(2);
+  expect(runCount2).toBe(2);
 
   await act(async () => result2.current.countProxy.value++);
 
   // both components should rerender when the countProxy value changes
-  expect(runCount1).toBe(4);
-  expect(runCount2).toBe(4);
+  expect(runCount1).toBe(3);
+  expect(runCount2).toBe(3);
 });
 
 test('should correctly handle multiple synchronous updates to the proxy', async () => {
@@ -230,7 +235,7 @@ test('should correctly handle multiple synchronous updates to the proxy', async 
   const { result } = renderHook(useTest);
 
   // the component renders once initially.
-  expect(runCount).toBe(2);
+  expect(runCount).toBe(1);
   expect(result.current.countProxy.value).toBe(0);
 
   // Applying multiple synchronous updates to the proxy
@@ -242,7 +247,7 @@ test('should correctly handle multiple synchronous updates to the proxy', async 
 
   // Assertions after updating the proxy
   expect(result.current.countProxy.value).toBe(3);
-  expect(runCount).toBe(3);
+  expect(runCount).toBe(2);
 });
 
 test('should set falsy value', async () => {
@@ -270,12 +275,11 @@ test('should accept a function as a value', async () => {
   }
   const { result } = renderHook(useTest);
   expect(result.current.functionProxy.value()).toBe('foo');
-  // an extra re-render without a commit is an expected behavior
-  expect(runCount).toBe(2);
+  expect(runCount).toBe(1);
   await act(async () => {
     result.current.functionProxy.value = () => 'bar';
   });
-  expect(runCount).toBe(3);
+  expect(runCount).toBe(2);
   expect(result.current.functionProxy.value()).toBe('bar');
 });
 
@@ -370,6 +374,142 @@ test('should perform synchronous update', async () => {
   await act(async () => {
     result.current.incrementCount();
   });
+});
+
+test('should update derived atoms without mounting', () => {
+  const mutableCountAtom = mutableAtom({ nested: { count: 1 } });
+  const doubledAtom = atom(
+    (get) => get(mutableCountAtom).value.nested.count * 2,
+  );
+  const store1 = createStore();
+  const store2 = createStore();
+  expect(store1.get(doubledAtom)).toBe(2);
+  expect(store2.get(doubledAtom)).toBe(2);
+
+  store1.get(mutableCountAtom).value.nested.count = 5;
+  expect(store1.get(doubledAtom)).toBe(10);
+  expect(store2.get(doubledAtom)).toBe(2);
+});
+
+test('should update derived atoms after a value is changed back in a batch', () => {
+  const store = createStore();
+  const mutableCountAtom = mutableAtom(0);
+  const factorAtom = atom(1);
+  const productAtom = atom(
+    (get) => get(mutableCountAtom).value * get(factorAtom),
+  );
+  store.sub(productAtom, () => {});
+  const countProxy = store.get(mutableCountAtom);
+  batch(() => {
+    countProxy.value = 1;
+    // this computes the product while the count is 1
+    store.set(factorAtom, 3);
+    countProxy.value = 0;
+  });
+  expect(store.get(productAtom)).toBe(0);
+});
+
+test('should not notify subscribers when it is first read in a write function', () => {
+  const store = createStore();
+  const aAtom = atom(0);
+  const bAtom = atom(0);
+  const sumAtom = atom((get) => get(aAtom) + get(bAtom));
+  const mutableCountAtom = mutableAtom(0);
+  const writeAtom = atom(null, (get, set) => {
+    set(aAtom, 1);
+    get(mutableCountAtom);
+    set(bAtom, 1);
+  });
+  const sums: number[] = [];
+  store.sub(sumAtom, () => sums.push(store.get(sumAtom)));
+  store.set(writeAtom);
+  expect(sums).toEqual([2]);
+});
+
+test('should update in nested scopes of jotai-scope', () => {
+  const mutableCountAtom = mutableAtom(0);
+  const doubledAtom = atom((get) => get(mutableCountAtom).value * 2);
+  const store = createStore();
+  const scope = createScope({ atoms: [mutableCountAtom], parentStore: store });
+  const nestedScope = createScope({
+    atoms: [mutableCountAtom],
+    parentStore: scope,
+  });
+  const stores = [store, scope, nestedScope];
+  const getAll = () => stores.map((s) => s.get(doubledAtom));
+  expect(getAll()).toEqual([0, 0, 0]);
+  nestedScope.get(mutableCountAtom).value = 3;
+  expect(getAll()).toEqual([0, 0, 6]);
+  scope.get(mutableCountAtom).value = 2;
+  expect(getAll()).toEqual([0, 4, 6]);
+});
+
+test('should notify subscribers while only the proxy is held', async () => {
+  let updates = 0;
+  const createCount = () => {
+    const store = createStore();
+    const mutableCountAtom = mutableAtom(0);
+    store.sub(mutableCountAtom, () => ++updates);
+    return { countProxy: store.get(mutableCountAtom), ref: new WeakRef({}) };
+  };
+  const { countProxy, ref } = createCount();
+  await waitFor(() => {
+    gc();
+    assert(!ref.deref());
+  });
+  countProxy.value++;
+  expect(updates).toBe(1);
+});
+
+test('should release the proxy state with the store or the atom', async () => {
+  const createTracked = (store: ReturnType<typeof createStore>) => {
+    let ref: WeakRef<object> | undefined;
+    const mutableCountAtom = mutableAtom(0, {
+      proxyFn: (obj) => {
+        const proxyState = proxy(obj);
+        ref = new WeakRef(proxyState);
+        return proxyState;
+      },
+    });
+    const doubledAtom = atom((get) => get(mutableCountAtom).value * 2);
+    store.sub(doubledAtom, () => {})();
+    store.get(mutableCountAtom).value++;
+    expect(store.get(doubledAtom)).toBe(2);
+    return { mutableCountAtom, ref: ref! };
+  };
+
+  const liveStore = createStore();
+  const { mutableCountAtom: liveAtom, ref: droppedStoreRef } =
+    createTracked(createStore());
+  const { ref: droppedAtomRef } = createTracked(liveStore);
+  const { mutableCountAtom, ref: liveRef } = createTracked(liveStore);
+
+  await waitFor(() => {
+    gc();
+    assert(!droppedStoreRef.deref() && !droppedAtomRef.deref());
+  });
+  expect(liveRef.deref()).toBeDefined();
+  expect(liveStore.get(mutableCountAtom).value).toBe(1);
+  expect(liveStore.get(liveAtom).value).toBe(0);
+});
+
+test('should release a store whose first read fails', async () => {
+  const mutableCountAtom = mutableAtom(0, {
+    proxyFn: () => {
+      throw new Error('failed');
+    },
+  });
+  const createFailedStore = () => {
+    const store = createStore();
+    expect(() => store.get(mutableCountAtom)).toThrow('failed');
+    return new WeakRef(store);
+  };
+  const storeRef = createFailedStore();
+  await waitFor(() => {
+    gc();
+    assert(!storeRef.deref());
+  });
+  expect(() => createStore().get(mutableCountAtom)).toThrow('failed');
 });
 
 // TODO: fix this infinite loop

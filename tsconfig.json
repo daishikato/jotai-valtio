@@ -2,6 +2,7 @@
   "compilerOptions": {
     "strict": true,
     "target": "es2018",
+    "lib": ["es2021", "dom", "dom.iterable"],
     "esModuleInterop": true,
     "module": "nodenext",
     "skipLibCheck": true,
