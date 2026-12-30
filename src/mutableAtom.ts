@@ -44,12 +44,12 @@ export function mutableAtom<Value>(
   const stateAtom = atom(
     () => {
       const triggerRefresh = nextTriggerRefresh!;
+      nextTriggerRefresh = undefined;
       const state: State<Value> = {
         proxyState: proxyFn({ value: deepClone(initialValue) as Value }),
         triggerRefresh,
       };
       subscribeWeakly(state);
-      nextTriggerRefresh = undefined;
       return state;
     },
     (_get, set) => set(refreshAtom, (c) => c + 1),

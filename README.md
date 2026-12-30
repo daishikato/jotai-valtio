@@ -37,6 +37,8 @@ batch(() => {
 });
 ```
 
+This is for changes to the proxy. Setting the atom updates it at once, also in a `batch`.
+
 If you change a proxy in a `batch` or in a callback that a change of a proxy triggers, the atoms are updated only after the `batch` or the running callbacks. Until then, derived atoms can have their old values. This applies to `mutableAtom` too.
 
 See the [release notes](https://github.com/jotaijs/jotai-valtio/releases/tag/v0.7.0) for the other changes, and [Valtio's migration guide](https://github.com/pmndrs/valtio/blob/main/docs/guides/migrating-to-v3.mdx) for those of Valtio.
