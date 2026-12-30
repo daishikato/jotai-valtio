@@ -7,8 +7,11 @@ import { applyChanges } from 'valtio/vanilla/utils';
  * Creates an atom that is synced with a Valtio proxy in both directions.
  *
  * Its value is a snapshot of the proxy, updated after each change while the
- * atom is mounted. Setting it writes only what differs into the proxy, as
- * Valtio's `applyChanges` does.
+ * atom is mounted. A change in a `batch`, or in a callback that a change of a
+ * proxy triggers, updates it only after the `batch` or the running callbacks.
+ *
+ * Setting the atom writes only what differs into the proxy, as Valtio's
+ * `applyChanges` does, and updates it at once.
  *
  * @example
  * const state = proxy({ count: 0 });
